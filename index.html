@@ -1,0 +1,529 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Rat King of Pop: Music Video Edition</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body {
+            margin: 0;
+            overflow: hidden;
+            background-color: #000;
+            font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;
+            touch-action: manipulation;
+            color: white;
+        }
+        #game-container {
+            position: relative;
+            width: 100vw;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            background: radial-gradient(circle at center, #1a1a2e 0%, #000 70%);
+        }
+        canvas {
+            max-width: 100%;
+            height: auto;
+            border-radius: 10px;
+        }
+        .ui-layer {
+            position: absolute;
+            top: 20px;
+            pointer-events: none;
+            text-align: center;
+            width: 100%;
+            z-index: 10;
+        }
+        .controls {
+            position: absolute;
+            bottom: 30px;
+            display: flex;
+            gap: 15px;
+            z-index: 10;
+            align-items: center;
+        }
+        .btn {
+            width: 65px;
+            height: 65px;
+            border-radius: 15px;
+            background: rgba(255,255,255,0.1);
+            backdrop-filter: blur(5px);
+            border: 1px solid rgba(255,255,255,0.3);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+            font-size: 24px;
+            cursor: pointer;
+            pointer-events: auto;
+            transition: all 0.1s;
+        }
+        .btn:active {
+            transform: scale(0.9) translateY(4px);
+            background: rgba(255,255,255,0.4);
+        }
+        .auto-toggle {
+            background: rgba(255, 255, 255, 0.1);
+            padding: 10px 20px;
+            border-radius: 30px;
+            border: 2px solid #3498db;
+            pointer-events: auto;
+            cursor: pointer;
+            font-weight: bold;
+            transition: all 0.3s;
+        }
+        .auto-on {
+            background: #3498db;
+            box-shadow: 0 0 15px #3498db;
+        }
+        #combo-text {
+            font-size: 52px;
+            font-weight: 900;
+            color: #fff;
+            text-shadow: 0 0 20px #3498db, 0 0 40px #3498db;
+            opacity: 0;
+            transition: opacity 0.2s;
+        }
+        #start-overlay {
+            position: absolute;
+            inset: 0;
+            background: rgba(0,0,0,0.9);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            z-index: 100;
+            cursor: pointer;
+        }
+        .stage-glow {
+            position: absolute;
+            width: 100%;
+            height: 100%;
+            background: radial-gradient(circle at 50% 80%, rgba(52, 152, 219, 0.2) 0%, transparent 60%);
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div id="start-overlay">
+        <h1 class="text-5xl font-black mb-4 tracking-tighter italic">RAT BILLIE JEAN</h1>
+        <p class="text-xl mb-8 opacity-70">Click to Play the Music Video</p>
+        <div class="flex gap-4">
+            <span class="bg-white/10 px-3 py-1 rounded text-xs">ARROWS TO DANCE</span>
+            <span class="bg-white/10 px-3 py-1 rounded text-xs">OR WATCH AUTO-MODE</span>
+        </div>
+    </div>
+
+    <div class="stage-glow" id="stage-glow"></div>
+
+    <div class="ui-layer">
+        <div id="score" class="text-2xl font-mono">000000</div>
+        <div id="combo-text">COMBO X1</div>
+    </div>
+   
+    <canvas id="gameCanvas"></canvas>
+
+    <div class="controls">
+        <div class="btn" id="btn-left">←</div>
+        <div class="btn" id="btn-up">↑</div>
+        <div class="btn" id="btn-down">↓</div>
+        <div class="btn" id="btn-right">→</div>
+        <button id="auto-btn" class="auto-toggle ml-4">AUTO: OFF</button>
+    </div>
+</div>
+
+<script>
+    const canvas = document.getElementById('gameCanvas');
+    const ctx = canvas.getContext('2d');
+    const scoreElement = document.getElementById('score');
+    const comboElement = document.getElementById('combo-text');
+    const startOverlay = document.getElementById('start-overlay');
+    const stageGlow = document.getElementById('stage-glow');
+    const autoBtn = document.getElementById('auto-btn');
+
+    // Game State
+    let score = 0;
+    let combo = 0;
+    let notes = [];
+    let particles = [];
+    let ratState = 'idle';
+    let ratFrame = 0;
+    let lastTime = 0;
+    let spawnTimer = 0;
+    let gameActive = false;
+    let camZoom = 1;
+    let beatCount = 0;
+    let autoPlay = false;
+    let floorOffset = 0;
+
+    // Music Config
+    const BPM = 117;
+    const beatInterval = (60 / BPM) * 1000;
+    const spawnInterval = beatInterval;
+
+    // Audio Engine
+    let audioCtx;
+    function initAudio() {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+    }
+
+    function playSynthNote(freq, type, duration, vol = 0.1) {
+        if (!audioCtx) return;
+        const osc = audioCtx.createOscillator();
+        const gain = audioCtx.createGain();
+        osc.type = type;
+        osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+        gain.gain.setValueAtTime(vol, audioCtx.currentTime);
+        gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + duration);
+        osc.connect(gain);
+        gain.connect(audioCtx.destination);
+        osc.start();
+        osc.stop(audioCtx.currentTime + duration);
+    }
+
+    function playBeat() {
+        if (!gameActive) return;
+       
+        playSynthNote(60, 'sine', 0.2, 0.3);
+       
+        if (beatCount % 2 === 1) {
+            playSynthNote(200, 'triangle', 0.1, 0.15);
+        }
+
+        const bassPattern = [92.50, 92.50, 110.00, 92.50, 123.47, 92.50, 110.00, 123.47];
+        const note = bassPattern[beatCount % 8];
+        playSynthNote(note / 2, 'square', 0.3, 0.05);
+
+        beatCount++;
+       
+        stageGlow.style.opacity = (beatCount % 2 === 0) ? '1' : '0.5';
+        camZoom = 1.05;
+    }
+
+    const COLORS = ['#FF0055', '#00FFCC', '#FFCC00', '#CC00FF'];
+    const COL_X = [100, 200, 300, 400];
+    const HIT_Y = 550;
+
+    function init() {
+        resize();
+        window.addEventListener('resize', resize);
+       
+        startOverlay.addEventListener('click', () => {
+            if (!gameActive) {
+                initAudio();
+                gameActive = true;
+                startOverlay.style.display = 'none';
+                setInterval(playBeat, beatInterval / 2);
+            }
+        });
+
+        autoBtn.addEventListener('click', () => {
+            autoPlay = !autoPlay;
+            autoBtn.innerText = `AUTO: ${autoPlay ? 'ON' : 'OFF'}`;
+            autoBtn.className = `auto-toggle ml-4 ${autoPlay ? 'auto-on' : ''}`;
+        });
+
+        window.addEventListener('keydown', (e) => {
+            if (autoPlay) return;
+            const keys = {'ArrowLeft': 0, 'ArrowUp': 1, 'ArrowDown': 2, 'ArrowRight': 3};
+            if (keys[e.key] !== undefined) handleHit(keys[e.key]);
+        });
+
+        ['left', 'up', 'down', 'right'].forEach((dir, i) => {
+            const btn = document.getElementById(`btn-${dir}`);
+            btn.addEventListener('touchstart', (e) => { e.preventDefault(); if(!autoPlay) handleHit(i); });
+            btn.addEventListener('mousedown', () => { if(!autoPlay) handleHit(i); });
+        });
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    function resize() {
+        canvas.width = 500;
+        canvas.height = 750;
+    }
+
+    function spawnNote() {
+        const lane = Math.floor(Math.random() * 4);
+        notes.push({ lane, y: -50, hit: false });
+    }
+
+    function handleHit(lane, isAuto = false) {
+        if (!gameActive) return;
+        let hitFound = false;
+        for (let i = 0; i < notes.length; i++) {
+            const note = notes[i];
+            const dist = Math.abs(note.y - HIT_Y);
+            const hitThreshold = isAuto ? 10 : 70;
+           
+            if (note.lane === lane && dist < hitThreshold) {
+                const quality = dist < 25 ? 'PERFECT' : 'GREAT';
+                triggerFeedback(quality);
+                score += dist < 25 ? 250 : 100;
+                combo++;
+                note.hit = true;
+                hitFound = true;
+                setRatAnimation(lane);
+                createParticles(COL_X[lane], HIT_Y, COLORS[lane]);
+                camZoom = 1.15;
+               
+                if (Math.random() > 0.7) {
+                    playSynthNote(800 + Math.random() * 200, 'sawtooth', 0.1, 0.05);
+                }
+                break;
+            }
+        }
+        if (!hitFound && !isAuto) {
+            combo = 0;
+            updateUI();
+        }
+    }
+
+    function setRatAnimation(lane) {
+        const moves = ['moonwalk', 'spin', 'lean', 'pose'];
+        ratState = moves[lane];
+        ratFrame = 0;
+    }
+
+    function triggerFeedback(text) {
+        const div = document.createElement('div');
+        div.id = 'feedback';
+        div.style.left = '50%';
+        div.style.top = '45%';
+        div.style.transform = 'translateX(-50%)';
+        div.innerText = text;
+        div.className = 'absolute text-4xl font-black italic text-white pointer-events-none animate-bounce';
+        document.getElementById('game-container').appendChild(div);
+        setTimeout(() => div.remove(), 400);
+        updateUI();
+    }
+
+    function updateUI() {
+        scoreElement.innerText = score.toString().padStart(6, '0');
+        if (combo > 4) {
+            comboElement.innerText = `COMBO X${combo}`;
+            comboElement.style.opacity = 1;
+        } else {
+            comboElement.style.opacity = 0;
+        }
+    }
+
+    function createParticles(x, y, color) {
+        for (let i = 0; i < 15; i++) {
+            particles.push({
+                x: x, y: y,
+                vx: (Math.random() - 0.5) * 15,
+                vy: (Math.random() - 0.5) * 15,
+                life: 1.0, color: color
+            });
+        }
+    }
+
+    function drawRat(ctx, x, y) {
+        ctx.save();
+        ctx.translate(x, y);
+       
+        const bounce = Math.sin(Date.now() / 120) * 8;
+       
+        // Shadow pulse
+        ctx.fillStyle = 'rgba(0,0,0,0.5)';
+        ctx.beginPath();
+        ctx.ellipse(0, 50, 40 + bounce, 15, 0, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.translate(0, bounce);
+
+        // Legs: Black pants
+        ctx.fillStyle = '#050505';
+        ctx.fillRect(-18, 10, 15, 40); // L Leg
+        ctx.fillRect(3, 10, 15, 40);  // R Leg
+
+        // Iconic White Socks
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(-18, 45, 15, 8);
+        ctx.fillRect(3, 45, 15, 8);
+
+        // Black Loafers
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-20, 53, 18, 5);
+        ctx.fillRect(2, 53, 18, 5);
+
+        // Body: Black Suit Jacket
+        ctx.fillStyle = '#0a0a0a';
+        ctx.fillRect(-22, -15, 44, 45);
+       
+        // White Armband (L-arm detail)
+        ctx.fillStyle = '#fff';
+        ctx.fillRect(16, 5, 8, 5);
+
+        // White Shirt V and black tie
+        ctx.fillStyle = '#fff';
+        ctx.beginPath();
+        ctx.moveTo(-10, -15);
+        ctx.lineTo(0, 10);
+        ctx.lineTo(10, -15);
+        ctx.fill();
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-1.5, -15, 3, 15);
+
+        // Sparkly Silver Glove (Right hand)
+        ctx.fillStyle = '#ddd';
+        ctx.shadowBlur = 10;
+        ctx.shadowColor = '#fff';
+        ctx.beginPath();
+        ctx.arc(-22, 10, 7, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.shadowBlur = 0;
+
+        // Long Curly Hair
+        ctx.fillStyle = '#000';
+        ctx.beginPath();
+        ctx.moveTo(-25, -45);
+        ctx.bezierCurveTo(-35, -20, -35, 0, -25, 10);
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.moveTo(25, -45);
+        ctx.bezierCurveTo(35, -20, 35, 0, 25, 10);
+        ctx.stroke();
+
+        // Rat Head
+        ctx.fillStyle = '#7a7a7a';
+        ctx.beginPath();
+        ctx.arc(0, -35, 22, 0, Math.PI * 2);
+        ctx.fill();
+
+        // Fedora with wide brim
+        ctx.fillStyle = '#000';
+        ctx.fillRect(-35, -58, 70, 6); // Brim
+        ctx.fillRect(-18, -78, 36, 25); // Top
+        ctx.fillStyle = '#1a1a1a';
+        ctx.fillRect(-18, -62, 36, 5); // Ribbon
+
+        // Eyes
+        ctx.fillStyle = '#000';
+        ctx.beginPath(); ctx.arc(-7, -35, 2, 0, Math.PI*2); ctx.fill();
+        ctx.beginPath(); ctx.arc(7, -35, 2, 0, Math.PI*2); ctx.fill();
+
+        // Animation logic
+        if (ratState === 'moonwalk') {
+            ctx.translate(Math.sin(Date.now() / 40) * 25, 0);
+        } else if (ratState === 'spin') {
+            ctx.rotate((ratFrame * 0.4));
+        } else if (ratState === 'lean') {
+            ctx.transform(1, 0, 0.6, 1, 0, 0);
+        } else if (ratState === 'pose') {
+            ctx.fillStyle = '#ddd'; // Glove hand up
+            ctx.shadowBlur = 15;
+            ctx.fillRect(20, -20, 6, -50);
+            ctx.shadowBlur = 0;
+        }
+
+        ctx.restore();
+        if (ratFrame++ > 25) ratState = 'idle';
+    }
+
+    function drawFloor(ctx) {
+        floorOffset = (floorOffset + 2) % 100;
+        ctx.save();
+        ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+        ctx.lineWidth = 1;
+        for(let y = 500; y < 750; y += 40) {
+            ctx.beginPath();
+            ctx.moveTo(0, y + (floorOffset % 40));
+            ctx.lineTo(canvas.width, y + (floorOffset % 40));
+            ctx.stroke();
+        }
+        ctx.restore();
+    }
+
+    function gameLoop(time) {
+        const deltaTime = time - lastTime;
+        lastTime = time;
+
+        if (gameActive) {
+            spawnTimer += deltaTime;
+            if (spawnTimer > spawnInterval) {
+                spawnNote();
+                spawnTimer = 0;
+            }
+        }
+
+        camZoom += (1 - camZoom) * 0.1;
+        ctx.save();
+        ctx.translate(canvas.width / 2, canvas.height / 2);
+        ctx.scale(camZoom, camZoom);
+        ctx.translate(-canvas.width / 2, -canvas.height / 2);
+
+        ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+        drawFloor(ctx);
+
+        for (let i = 0; i < 4; i++) {
+            const gradient = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            gradient.addColorStop(0, 'transparent');
+            gradient.addColorStop(1, COLORS[i] + '22');
+            ctx.fillStyle = gradient;
+            ctx.fillRect(COL_X[i] - 40, 0, 80, canvas.height);
+
+            ctx.strokeStyle = COLORS[i];
+            ctx.lineWidth = 4;
+            ctx.beginPath();
+            ctx.arc(COL_X[i], HIT_Y, 35, 0, Math.PI * 2);
+            ctx.stroke();
+            ctx.fillStyle = COLORS[i] + '11';
+            ctx.fill();
+        }
+
+        for (let i = notes.length - 1; i >= 0; i--) {
+            const n = notes[i];
+            n.y += 4.5;
+
+            if (autoPlay && !n.hit && Math.abs(n.y - HIT_Y) < 10) {
+                handleHit(n.lane, true);
+            }
+
+            if (!n.hit) {
+                ctx.fillStyle = '#fff';
+                ctx.shadowBlur = 20;
+                ctx.shadowColor = COLORS[n.lane];
+                ctx.beginPath();
+                ctx.arc(COL_X[n.lane], n.y, 25, 0, Math.PI * 2);
+                ctx.fill();
+                ctx.shadowBlur = 0;
+                ctx.strokeStyle = COLORS[n.lane];
+                ctx.strokeRect(COL_X[n.lane] - 10, n.y - 10, 20, 20);
+            }
+
+            if (n.y > canvas.height + 50) {
+                if (!n.hit && !autoPlay) combo = 0;
+                notes.splice(i, 1);
+            }
+            if (n.hit) notes.splice(i, 1);
+        }
+
+        for (let i = particles.length - 1; i >= 0; i--) {
+            const p = particles[i];
+            p.x += p.vx; p.y += p.vy; p.life -= 0.03;
+            ctx.fillStyle = p.color;
+            ctx.globalAlpha = p.life;
+            ctx.fillRect(p.x, p.y, 5, 5);
+            ctx.globalAlpha = 1;
+            if (p.life <= 0) particles.splice(i, 1);
+        }
+
+        drawRat(ctx, 250, 420);
+        ctx.restore();
+
+        requestAnimationFrame(gameLoop);
+    }
+
+    init();
+</script>
+</body>
+</html>
